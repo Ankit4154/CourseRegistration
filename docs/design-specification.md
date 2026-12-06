@@ -31,10 +31,68 @@ The application is configured with `spring.main.web-application-type=none`. No H
 6. A promoted learner is removed from waitlist membership and added to enrolled membership.
 7. Invalid operations do not partially mutate state.
 
-## 5. Concurrency
+## 5. Enrollment workflow
+
+```mermaid
+flowchart TD
+    A[CLI submits learner and offering IDs] --> B[EnrollmentService acquires state lock]
+    B --> C{Learner exists}
+    C -->|No| D[Return LEARNER_NOT_FOUND]
+    C -->|Yes| E{Offering exists}
+    E -->|No| F[Return OFFERING_NOT_FOUND]
+    E -->|Yes| G[Reconcile available waitlist seats]
+    G --> H{Learner already enrolled}
+    H -->|Yes| I[Return ALREADY_ENROLLED]
+    H -->|No| J{Learner already waitlisted}
+    J -->|Yes| K[Return ALREADY_WAITLISTED]
+    J -->|No| L{Learner completed prerequisites}
+    L -->|No| M[Return PREREQUISITE_NOT_MET]
+    L -->|Yes| N{Seat available}
+    N -->|Yes| O[Add learner to enrolled set]
+    O --> P[Return ENROLLED]
+    N -->|No| Q[Append learner to waitlist]
+    Q --> R[Return WAITLISTED]
+    D --> S[Release state lock]
+    F --> S
+    I --> S
+    K --> S
+    M --> S
+    P --> S
+    R --> S
+```
+
+## 6. Drop and promotion workflow
+
+```mermaid
+flowchart TD
+    A[CLI submits learner and offering IDs] --> B[EnrollmentService acquires state lock]
+    B --> C{Learner exists}
+    C -->|No| D[Return LEARNER_NOT_FOUND]
+    C -->|Yes| E{Offering exists}
+    E -->|No| F[Return OFFERING_NOT_FOUND]
+    E -->|Yes| G{Learner is enrolled}
+    G -->|No| H[Return NOT_ENROLLED]
+    G -->|Yes| I[Remove learner from enrolled set]
+    I --> J{Waitlist has entries}
+    J -->|No| K[Return DROPPED without promotion]
+    J -->|Yes| L[Scan waitlist in FIFO order]
+    L --> M{Next learner eligible}
+    M -->|No| N[Retain learner in queue]
+    N --> L
+    M -->|Yes| O[Remove learner from waitlist]
+    O --> P[Add learner to enrolled set]
+    P --> Q[Return DROPPED with promoted learner ID]
+    D --> R[Release state lock]
+    F --> R
+    H --> R
+    K --> R
+    Q --> R
+```
+
+## 7. Concurrency
 
 A single `ReentrantLock` in `EnrollmentService` protects the complete check-and-update sequence for enrollment and drop/promotion. This makes these operations atomic for threads using this service instance within one JVM. The design favors correctness and simplicity for the bounded assessment over maximum write parallelism.
 
-## 6. Persistence and limitations
+## 8. Persistence and limitations
 
 Repositories use in-memory maps. State is lost on restart. The lock is not a distributed lock and does not coordinate multiple processes. A multi-instance persistent implementation would require database transactions and a database-level concurrency strategy.
